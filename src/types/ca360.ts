@@ -62,6 +62,10 @@ export interface Firm {
   billingCycle?: 'monthly' | 'annual';
   subscriptionStatus: 'active' | 'trialing' | 'past_due' | 'cancelled';
   branches?: string[];
+  trialEndsAtMs?: number;
+  requestedPlan?: 'trial' | 'starter' | 'professional' | 'enterprise';
+  planNote?: string;
+  aiRunsUsed?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -78,6 +82,7 @@ export interface FirmMember {
   branch?: string;
   attendanceStatus?: 'present' | 'on_leave' | 'remote' | 'audit_site';
   activeTasksCount?: number;
+  inviteId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -232,6 +237,7 @@ export interface DocumentRecord {
   id: string;
   firmId: string;
   firmOwnerId: string;
+  assignedToUid?: string;
   clientUid?: string;
   clientId?: string;
   clientName: string;
@@ -317,6 +323,25 @@ export interface DemoLead {
   firmSize?: string;
   message?: string;
   createdAt?: unknown;
+}
+
+export interface FirmInvite {
+  id: string;
+  firmId: string;
+  firmOwnerId: string;
+  firmName: string;
+  inviteeEmail: string;
+  inviteeName: string;
+  role: 'partner' | 'manager' | 'article' | 'staff' | 'client';
+  clientId?: string;
+  clientName?: string;
+  designation?: string;
+  department?: string;
+  branch?: string;
+  status: 'pending' | 'accepted' | 'revoked';
+  acceptedByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface AgentMeta {

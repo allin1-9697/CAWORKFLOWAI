@@ -28,15 +28,10 @@ export interface ParsedClientImport {
   errors: string[];
 }
 
-export async function parseClientsSpreadsheet(
-  file: File,
+export function parseClientsRows(
+  rows: Record<string, unknown>[],
   existingPans: Set<string>
-): Promise<ParsedClientImport> {
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array' });
-  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
-
+): ParsedClientImport {
   const valid: ParsedClientImport['valid'] = [];
   const duplicates: string[] = [];
   const errors: string[] = [];
@@ -96,6 +91,122 @@ export async function parseClientsSpreadsheet(
   });
 
   return { valid, duplicates, errors };
+}
+
+export async function parseClientsSpreadsheet(
+  file: File,
+  existingPans: Set<string>
+): Promise<ParsedClientImport> {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+  return parseClientsRows(rows, existingPans);
+}
+
+export interface GstInvoiceRow {
+  invoiceNo: string;
+  gstin: string;
+  supplier: string;
+  taxableValue: number;
+  taxAmount: number;
+}
+
+function toNum(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  const cleaned = String(v ?? '').replace(/[,₹\s]/g, '');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function normalizeGstInvoiceObjects(input: unknown): GstInvoiceRow[] {
+  // Handle official GSTN GSTR-2B JSON format (data.docdata.b2b or b2b)
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const obj = input as Record<string, unknown>;
+    const docdata = (obj.data && typeof obj.data === 'object' ? (obj.data as Record<string, unknown>).docdata : obj.docdata) as Record<string, unknown> | undefined;
+    const b2b = (docdata?.b2b || obj.b2b) as Array<Record<string, unknown>> | undefined;
+    if (Array.isArray(b2b)) {
+      const flat: GstInvoiceRow[] = [];
+      for (const sup of b2b) {
+        const ctin = String(sup.ctin || sup.gstin || '').trim().toUpperCase();
+        const supplier = String(sup.trdnm || sup.supplier || ctin || 'Supplier').trim();
+        const invList = Array.isArray(sup.inv) ? (sup.inv as Array<Record<string, unknown>>) : [];
+        for (const inv of invList) {
+          const items = Array.isArray(inv.items) ? (inv.items as Array<Record<string, unknown>>) : [];
+          const itemTax = items.reduce(
+            (s, it) => s + toNum(it.igst) + toNum(it.cgst) + toNum(it.sgst) + toNum(it.cess),
+            0
+          );
+          const itemTxval = items.reduce((s, it) => s + toNum(it.txval), 0);
+          const taxAmount = toNum(inv.igst) + toNum(inv.cgst) + toNum(inv.sgst) + toNum(inv.taxAmount) || itemTax;
+          const taxableValue = toNum(inv.txval) || toNum(inv.val) - taxAmount || itemTxval;
+          const invoiceNo = String(inv.inum || inv.invoiceNo || '').trim();
+          if (invoiceNo && ctin) {
+            flat.push({
+              invoiceNo,
+              gstin: ctin,
+              supplier,
+              taxableValue: Math.max(0, Number(taxableValue.toFixed(2))),
+              taxAmount: Math.max(0, Number(taxAmount.toFixed(2))),
+            });
+          }
+        }
+      }
+      if (flat.length > 0) return flat;
+    }
+  }
+
+  if (!Array.isArray(input)) return [];
+
+  const result: GstInvoiceRow[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const invoiceNo = String(
+      r.invoiceNo ?? r['Invoice No'] ?? r['Invoice Number'] ?? r.inum ?? r['Document Number'] ?? r['Inv No'] ?? ''
+    ).trim();
+    const gstin = String(
+      r.gstin ?? r.GSTIN ?? r['Supplier GSTIN'] ?? r['GSTIN of supplier'] ?? r.ctin ?? ''
+    )
+      .trim()
+      .toUpperCase();
+    const supplier = String(
+      r.supplier ?? r.Supplier ?? r['Party Name'] ?? r['Trade Name'] ?? r.trdnm ?? r.Vendor ?? gstin ?? 'Supplier'
+    ).trim();
+    const taxableValue = toNum(
+      r.taxableValue ?? r['Taxable Value'] ?? r['Taxable Amount'] ?? r.txval ?? r.Taxable
+    );
+    const directTax = toNum(r.taxAmount ?? r['Tax Amount'] ?? r['Total Tax'] ?? r.Tax);
+    const splitTax =
+      toNum(r.IGST ?? r.igst ?? r.iamt) +
+      toNum(r.CGST ?? r.cgst ?? r.camt) +
+      toNum(r.SGST ?? r.sgst ?? r.samt);
+    const taxAmount = directTax > 0 ? directTax : splitTax;
+
+    if (invoiceNo && gstin) {
+      result.push({
+        invoiceNo,
+        gstin,
+        supplier: supplier || 'Supplier',
+        taxableValue: Math.max(0, Number(taxableValue.toFixed(2))),
+        taxAmount: Math.max(0, Number(taxAmount.toFixed(2))),
+      });
+    }
+  }
+  return result;
+}
+
+export async function parseGstInvoicesFile(file: File): Promise<GstInvoiceRow[]> {
+  if (file.name.toLowerCase().endsWith('.json')) {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as unknown;
+    return normalizeGstInvoiceObjects(parsed);
+  }
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+  return normalizeGstInvoiceObjects(rows);
 }
 
 export function downloadInvoicePdf(firmName: string, invoice: Invoice): void {

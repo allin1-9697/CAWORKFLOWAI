@@ -34,6 +34,10 @@
         "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
         "subscriptionStatus": { "type": "string", "enum": ["active", "trialing", "past_due", "cancelled"] },
         "branches": { "type": "array", "maxLength": 20 },
+        "trialEndsAtMs": { "type": "number" },
+        "requestedPlan": { "type": "string", "enum": ["trial", "starter", "professional", "enterprise"] },
+        "planNote": { "type": "string", "maxLength": 500 },
+        "aiRunsUsed": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -55,6 +59,7 @@
         "branch": { "type": "string", "maxLength": 80 },
         "attendanceStatus": { "type": "string", "enum": ["present", "on_leave", "remote", "audit_site"] },
         "activeTasksCount": { "type": "number" },
+        "inviteId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -254,6 +259,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedToUid": { "type": "string", "maxLength": 128 },
         "clientUid": { "type": "string", "maxLength": 128 },
         "clientId": { "type": "string", "maxLength": 128 },
         "clientName": { "type": "string", "maxLength": 160 },
@@ -353,6 +359,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "email", "firmName", "createdAt"]
+    },
+    "FirmInvite": {
+      "title": "FirmInvite",
+      "description": "Email-verified staff or client portal invitation to join a CA firm workspace",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "inviteeEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "inviteeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["partner", "manager", "article", "staff", "client"] },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "branch": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "firmName", "inviteeEmail", "inviteeName", "role", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -419,6 +449,10 @@
     "/demoLeads/{leadId}": {
       "schema": { "$ref": "#/entities/DemoLead" },
       "description": "Public demo booking and contact submissions"
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/FirmInvite" },
+      "description": "Tenant-scoped staff and client Google Sign-In invitations"
     }
   }
 }

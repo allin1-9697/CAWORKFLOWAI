@@ -3,6 +3,7 @@ import { Bot, Check, Download, ExternalLink, Send, ShieldAlert, X } from 'lucide
 import React, { useEffect, useState } from 'react';
 import type { WorkspaceDataState } from '../../hooks/useFirmWorkspace';
 import { auth, db, getAuthHeaders, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { checkQuota } from '../../lib/plans';
 import { makeSafeId } from '../../lib/validators';
 import type { AgentMeta, AiAuditLog } from '../../types/ca360';
 
@@ -86,6 +87,17 @@ export const AiAgentsPanel: React.FC<AiAgentsPanelProps> = ({ data, compactDrawe
   const handleSend = async (customPrompt?: string) => {
     const text = (customPrompt ?? prompt).trim();
     if (!text || loading) return;
+
+    const usedRuns = Math.max(
+      firm.aiRunsUsed || 0,
+      data.aiLogs.length + data.documents.filter((d) => d.confidenceScore !== undefined).length
+    );
+    const quota = checkQuota(firm, 'aiRuns', usedRuns);
+    if (!quota.allowed) {
+      setError(quota.message || 'Monthly AI & OCR quota reached.');
+      return;
+    }
+
     setError(null);
     setPrompt('');
 
@@ -135,6 +147,13 @@ export const AiAgentsPanel: React.FC<AiAgentsPanelProps> = ({ data, compactDrawe
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      }
+
+      if (data.isFirmOwner) {
+        updateDoc(doc(db, 'firms', firm.id), {
+          aiRunsUsed: usedRuns + 1,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach AI orchestrator.');

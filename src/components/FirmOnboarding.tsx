@@ -3,12 +3,14 @@ import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firest
 import { Building2, CheckCircle2 } from 'lucide-react';
 import React, { useState } from 'react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { DAY_MS, PLAN_CATALOG, TRIAL_DURATION_DAYS } from '../lib/plans';
 import { seedSyntheticFirmWorkspace } from '../lib/seedFirmData';
 import { firmInputSchema, makeSafeId } from '../lib/validators';
+import type { UserProfile } from '../types/ca360';
 
 interface FirmOnboardingProps {
   user: User;
-  onComplete: (firmId: string) => void;
+  onComplete: (firmId: string, profile: UserProfile) => void;
   onBackToSite: () => void;
 }
 
@@ -45,8 +47,14 @@ export const FirmOnboarding: React.FC<FirmOnboardingProps> = ({ user, onComplete
 
     setSubmitting(true);
     const firmId = makeSafeId('firm');
-    const isBootstrappedSuperAdmin = user.email === 'trendtaxsolutions@gmail.com';
-    const userRole = isBootstrappedSuperAdmin ? 'super_admin' : 'partner';
+    const isBootstrappedSuperAdmin = user.email === 'trendtaxsolutions@gmail.com' && user.emailVerified;
+    const userRole: UserProfile['role'] = isBootstrappedSuperAdmin ? 'super_admin' : 'partner';
+    const effectivePlan: 'trial' | 'starter' | 'professional' | 'enterprise' = isBootstrappedSuperAdmin
+      ? parsed.data.plan
+      : 'trial';
+    const effectiveStatus =
+      isBootstrappedSuperAdmin && effectivePlan !== 'trial' ? 'active' : 'trialing';
+    const trialEndsAtMs = Date.now() + TRIAL_DURATION_DAYS * DAY_MS;
 
     try {
       await setDoc(doc(db, 'firms', firmId), {
@@ -58,31 +66,53 @@ export const FirmOnboarding: React.FC<FirmOnboardingProps> = ({ user, onComplete
         gstin: parsed.data.gstin || '',
         city: parsed.data.city || 'Mumbai',
         state: parsed.data.state || 'Maharashtra',
-        plan: parsed.data.plan,
+        plan: effectivePlan,
+        requestedPlan: parsed.data.plan,
         billingCycle: 'annual',
-        subscriptionStatus: parsed.data.plan === 'trial' ? 'trialing' : 'active',
+        subscriptionStatus: effectiveStatus,
         branches: [`${parsed.data.city || 'Mumbai'} HQ`, 'Pune Branch'],
+        trialEndsAtMs,
+        aiRunsUsed: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
+      // If user selected a paid tier during trial signup, notify platform admin via demoLeads
+      if (!isBootstrappedSuperAdmin && parsed.data.plan !== 'trial' && user.email) {
+        const leadId = makeSafeId('lead');
+        await setDoc(doc(db, 'demoLeads', leadId), {
+          id: leadId,
+          name: user.displayName || 'Managing Partner',
+          email: user.email,
+          firmName: parsed.data.name,
+          firmSize: `Plan Interest: ${parsed.data.plan.toUpperCase()}`,
+          message: `Firm ${firmId} started 14-day trial and requested activation for ${parsed.data.plan.toUpperCase()} plan.`,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      const branchName = `${parsed.data.city || 'Mumbai'} HQ`;
       const userRef = doc(db, 'users', user.uid);
       const existingUser = await getDoc(userRef);
+      const resolvedProfile: UserProfile = {
+        uid: user.uid,
+        email: user.email || '',
+        displayName: user.displayName || 'Managing Partner',
+        firmId,
+        role: userRole,
+        branchName,
+      };
+
       if (existingUser.exists()) {
         await updateDoc(userRef, {
-          displayName: user.displayName || 'Managing Partner',
+          displayName: resolvedProfile.displayName,
           firmId,
-          branchName: `${parsed.data.city || 'Mumbai'} HQ`,
+          branchName,
           updatedAt: serverTimestamp(),
         });
       } else {
         await setDoc(userRef, {
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || 'Managing Partner',
-          firmId,
-          role: userRole,
-          branchName: `${parsed.data.city || 'Mumbai'} HQ`,
+          ...resolvedProfile,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -92,12 +122,12 @@ export const FirmOnboarding: React.FC<FirmOnboardingProps> = ({ user, onComplete
         await seedSyntheticFirmWorkspace(
           firmId,
           user.uid,
-          user.displayName || 'Managing Partner',
+          resolvedProfile.displayName,
           user.email || 'partner@ca360.in'
         );
       }
 
-      onComplete(firmId);
+      onComplete(firmId, resolvedProfile);
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.WRITE, `firms/${firmId}`);
@@ -130,7 +160,7 @@ export const FirmOnboarding: React.FC<FirmOnboardingProps> = ({ user, onComplete
 
         <h1 className="mt-5 text-2xl sm:text-3xl font-bold text-[#0B1F3A]">Configure your CA Firm Workspace</h1>
         <p className="mt-2 text-sm sm:text-base text-slate-600 leading-relaxed">
-          Signed in as <span className="font-semibold text-[#0B1F3A]">{user.email}</span>. Your records will be stored in an isolated Cloud Firestore tenant.
+          Signed in as <span className="font-semibold text-[#0B1F3A]">{user.email}</span>. Every new firm begins with a 14-day full-featured free trial inside an isolated Cloud Firestore tenant.
         </p>
 
         {error && (
@@ -201,16 +231,16 @@ export const FirmOnboarding: React.FC<FirmOnboardingProps> = ({ user, onComplete
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Subscription Tier</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Intended Tier (14-Day Trial First)</label>
               <select
                 value={plan}
                 onChange={(e) => setPlan(e.target.value as typeof plan)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
               >
                 <option value="trial">14-Day Free Trial</option>
-                <option value="starter">Starter (₹1,999/mo)</option>
-                <option value="professional">Professional (₹5,599/mo)</option>
-                <option value="enterprise">Enterprise (₹14,999/mo)</option>
+                <option value="starter">Starter (₹{PLAN_CATALOG.starter.annualPriceInr.toLocaleString('en-IN')}/mo)</option>
+                <option value="professional">Professional (₹{PLAN_CATALOG.professional.annualPriceInr.toLocaleString('en-IN')}/mo)</option>
+                <option value="enterprise">Enterprise (₹{PLAN_CATALOG.enterprise.annualPriceInr.toLocaleString('en-IN')}/mo)</option>
               </select>
             </div>
           </div>
@@ -233,7 +263,7 @@ export const FirmOnboarding: React.FC<FirmOnboardingProps> = ({ user, onComplete
             className="w-full py-3 bg-[#0B1F3A] text-white text-sm font-medium rounded-lg hover:bg-[#132C4E] disabled:opacity-60 transition-colors flex items-center justify-center gap-2"
           >
             <CheckCircle2 className="w-4 h-4 text-teal-400" />
-            <span>{submitting ? 'Provisioning Firm Workspace...' : 'Create Firm Workspace'}</span>
+            <span>{submitting ? 'Provisioning Firm Workspace...' : 'Start 14-Day Free Trial'}</span>
           </button>
         </form>
       </div>

@@ -24,6 +24,7 @@ import {
 import { motion } from 'motion/react';
 import React, { useState } from 'react';
 import { db, handleFirestoreError, OperationType, signInWithGoogle } from '../lib/firebase';
+import { PLAN_CATALOG } from '../lib/plans';
 import { demoLeadSchema, makeSafeId } from '../lib/validators';
 import type { PublicPageId } from '../types/ca360';
 
@@ -182,9 +183,9 @@ const PRICING_TIERS = [
     id: 'trial',
     audience: 'For evaluating practices',
     name: '14-Day Free Trial',
-    monthly: 0,
-    annual: 0,
-    limits: 'Up to 15 clients · 2 staff seats · 100 AI agent runs',
+    monthly: PLAN_CATALOG.trial.monthlyPriceInr,
+    annual: PLAN_CATALOG.trial.annualPriceInr,
+    limits: `Up to ${PLAN_CATALOG.trial.maxClients} clients · ${PLAN_CATALOG.trial.maxMembers} staff seats · ${PLAN_CATALOG.trial.maxAiRuns} AI agent runs`,
     features: ['All 12 CA Modules & Client Portal', 'Gemini Document OCR (100 pages)', 'Excel/CSV Client Bulk Import', 'Tenant-Isolated Firestore Workspace'],
     tone: 'teal' as AccentTone,
   },
@@ -192,9 +193,9 @@ const PRICING_TIERS = [
     id: 'starter',
     audience: 'For individual practising CAs',
     name: 'Starter',
-    monthly: 2499,
-    annual: 1999,
-    limits: 'Up to 100 clients · 5 staff seats · 1,000 AI agent runs/mo',
+    monthly: PLAN_CATALOG.starter.monthlyPriceInr,
+    annual: PLAN_CATALOG.starter.annualPriceInr,
+    limits: `Up to ${PLAN_CATALOG.starter.maxClients} clients · ${PLAN_CATALOG.starter.maxMembers} staff seats · ${PLAN_CATALOG.starter.maxAiRuns.toLocaleString('en-IN')} AI runs/mo`,
     features: ['GSTR-1/3B & 2B ITC Reconciliation', 'ITR Old vs New Regime Engine', 'Client Document Vault & Portal', 'Automated Deadline Reminders'],
     tone: 'cobalt' as AccentTone,
   },
@@ -202,9 +203,9 @@ const PRICING_TIERS = [
     id: 'professional',
     audience: 'For growing multi-partner firms',
     name: 'Professional',
-    monthly: 6999,
-    annual: 5599,
-    limits: 'Up to 750 clients · 25 staff seats · 5,000 AI agent runs/mo',
+    monthly: PLAN_CATALOG.professional.monthlyPriceInr,
+    annual: PLAN_CATALOG.professional.annualPriceInr,
+    limits: `Up to ${PLAN_CATALOG.professional.maxClients} clients · ${PLAN_CATALOG.professional.maxMembers} staff seats · ${PLAN_CATALOG.professional.maxAiRuns.toLocaleString('en-IN')} AI runs/mo`,
     features: ['Multi-Branch & Partner Controls', 'Audit Working Papers & MCA ROC', 'Accounting Trial Balance & Payroll TDS', 'Live Regulatory Search Grounding'],
     highlighted: true,
     tone: 'indigo' as AccentTone,
@@ -213,8 +214,8 @@ const PRICING_TIERS = [
     id: 'enterprise',
     audience: 'For multi-branch CA networks',
     name: 'Enterprise',
-    monthly: 18999,
-    annual: 14999,
+    monthly: PLAN_CATALOG.enterprise.monthlyPriceInr,
+    annual: PLAN_CATALOG.enterprise.annualPriceInr,
     limits: 'Unlimited clients · Unlimited seats · Custom AI quotas',
     features: ['Dedicated Tenant Security Policy', 'Custom GSP / ERP Connectors', 'Priority Onboarding & Audit Logs', 'SLA & Dedicated Account Architect'],
     tone: 'amber' as AccentTone,
@@ -600,7 +601,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                     annualBilling ? 'bg-[#0D9488] text-white' : 'text-slate-600 hover:text-[#0B1F3A]'
                   }`}
                 >
-                  Annual (Save 20%)
+                  Annual (Best Value)
                 </button>
               </div>
             </PageBanner>

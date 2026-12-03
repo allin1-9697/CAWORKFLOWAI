@@ -1,11 +1,12 @@
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { FileSpreadsheet, Plus, Search, Upload, Users } from 'lucide-react';
+import { Check, Copy, FileSpreadsheet, MailPlus, Plus, Search, Upload, Users, XCircle } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { WorkspaceDataState } from '../../hooks/useFirmWorkspace';
 import { exportRowsToExcel, parseClientsSpreadsheet } from '../../lib/exports';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { checkQuota } from '../../lib/plans';
 import { clientInputSchema, makeSafeId } from '../../lib/validators';
-import type { Client, FirmMember } from '../../types/ca360';
+import type { Client, FirmInvite, FirmMember } from '../../types/ca360';
 
 interface FirmAndCrmViewProps {
   mode: 'firm' | 'crm';
@@ -37,7 +38,7 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Member Add State
+  // Member Add & Invite State
   const [showAddMember, setShowAddMember] = useState(false);
   const [memberForm, setMemberForm] = useState({
     name: '',
@@ -46,7 +47,14 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
     department: 'GST & Direct Tax',
     role: 'article' as FirmMember['role'],
     branch: firm?.branches?.[0] || 'Mumbai HQ',
+    sendInvite: true,
   });
+  const [memberFeedback, setMemberFeedback] = useState<string | null>(null);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+
+  // Client Portal Invite Modal
+  const [inviteClientTarget, setInviteClientTarget] = useState<Client | null>(null);
+  const [inviteClientEmail, setInviteClientEmail] = useState('');
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -63,9 +71,69 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
 
   if (!firm) return null;
 
+  const clientQuota = checkQuota(firm, 'clients', data.clients.length);
+  const memberQuota = checkQuota(firm, 'members', data.members.length);
+
+  const copyInviteUrl = async (inviteId: string) => {
+    const url = `${window.location.origin}/?invite=${inviteId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInviteId(inviteId);
+      setTimeout(() => setCopiedInviteId(null), 2500);
+    } catch {
+      setMemberFeedback(`Share this invite link: ${url}`);
+    }
+  };
+
+  const createInvite = async (payload: {
+    inviteeEmail: string;
+    inviteeName: string;
+    role: FirmInvite['role'];
+    clientId?: string;
+    clientName?: string;
+    designation?: string;
+    department?: string;
+    branch?: string;
+  }): Promise<string> => {
+    const inviteId = makeSafeId('invt');
+    await setDoc(doc(db, 'invites', inviteId), {
+      id: inviteId,
+      firmId: firm.id,
+      firmOwnerId: firm.ownerId,
+      firmName: firm.name,
+      inviteeEmail: payload.inviteeEmail.trim().toLowerCase(),
+      inviteeName: payload.inviteeName.trim(),
+      role: payload.role,
+      ...(payload.clientId ? { clientId: payload.clientId } : {}),
+      ...(payload.clientName ? { clientName: payload.clientName } : {}),
+      ...(payload.designation ? { designation: payload.designation } : {}),
+      ...(payload.department ? { department: payload.department } : {}),
+      ...(payload.branch ? { branch: payload.branch } : {}),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return inviteId;
+  };
+
+  const revokeInvite = async (invite: FirmInvite) => {
+    try {
+      await updateDoc(doc(db, 'invites', invite.id), {
+        status: 'revoked',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `invites/${invite.id}`);
+    }
+  };
+
   const handleAddClient = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (!clientQuota.allowed) {
+      setFormError(clientQuota.message || 'Client quota reached.');
+      return;
+    }
     const parsed = clientInputSchema.safeParse(clientForm);
     if (!parsed.success) {
       setFormError('Enter valid client name (min 2 chars) and PAN (5-10 chars).');
@@ -109,11 +177,21 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
     const file = e.target.files?.[0];
     if (!file) return;
     setImportFeedback(null);
+    if (!clientQuota.allowed) {
+      setImportFeedback(clientQuota.message || 'Client quota reached.');
+      e.target.value = '';
+      return;
+    }
     const existingPans = new Set(data.clients.map((c) => c.pan.toUpperCase()));
     const result = await parseClientsSpreadsheet(file, existingPans);
 
+    const allowedBatch = Number.isFinite(clientQuota.remaining)
+      ? result.valid.slice(0, clientQuota.remaining)
+      : result.valid;
+    const skippedQuota = result.valid.length - allowedBatch.length;
+
     let inserted = 0;
-    for (const item of result.valid) {
+    for (const item of allowedBatch) {
       const clientId = makeSafeId('cli');
       try {
         await setDoc(doc(db, 'firms', firm.id, 'clients', clientId), {
@@ -132,7 +210,9 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
     }
 
     setImportFeedback(
-      `Imported ${inserted} clients. Skipped ${result.duplicates.length} duplicates. ${result.errors.length} validation errors.`
+      `Imported ${inserted} clients. Skipped ${result.duplicates.length} duplicates, ${result.errors.length} validation errors${
+        skippedQuota > 0 ? `, ${skippedQuota} over plan quota` : ''
+      }.`
     );
     e.target.value = '';
   };
@@ -140,24 +220,43 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberForm.name.trim() || !memberForm.email.trim()) return;
-    const memberId = makeSafeId('mem');
+    setMemberFeedback(null);
+    if (!memberQuota.allowed) {
+      setMemberFeedback(memberQuota.message || 'Team seat limit reached.');
+      return;
+    }
     setSaving(true);
     try {
-      await setDoc(doc(db, 'firms', firm.id, 'members', memberId), {
-        id: memberId,
-        firmId: firm.id,
-        firmOwnerId: firm.ownerId,
-        name: memberForm.name.trim(),
-        email: memberForm.email.trim(),
-        designation: memberForm.designation.trim(),
-        department: memberForm.department.trim(),
-        role: memberForm.role,
-        branch: memberForm.branch,
-        attendanceStatus: 'present',
-        activeTasksCount: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (memberForm.sendInvite && data.isFirmOwner) {
+        const inviteId = await createInvite({
+          inviteeEmail: memberForm.email,
+          inviteeName: memberForm.name,
+          role: memberForm.role,
+          designation: memberForm.designation,
+          department: memberForm.department,
+          branch: memberForm.branch,
+        });
+        setMemberFeedback(
+          `Invitation created for ${memberForm.email.trim().toLowerCase()}. Share link: ${window.location.origin}/?invite=${inviteId} (they will auto-join when signing in with Google).`
+        );
+      } else {
+        const memberId = makeSafeId('mem');
+        await setDoc(doc(db, 'firms', firm.id, 'members', memberId), {
+          id: memberId,
+          firmId: firm.id,
+          firmOwnerId: firm.ownerId,
+          name: memberForm.name.trim(),
+          email: memberForm.email.trim().toLowerCase(),
+          designation: memberForm.designation.trim(),
+          department: memberForm.department.trim(),
+          role: memberForm.role,
+          branch: memberForm.branch,
+          attendanceStatus: 'present',
+          activeTasksCount: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       setShowAddMember(false);
       setMemberForm({
         name: '',
@@ -166,9 +265,42 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
         department: 'GST & Direct Tax',
         role: 'article',
         branch: firm.branches?.[0] || 'Mumbai HQ',
+        sendInvite: true,
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `firms/${firm.id}/members/${memberId}`);
+      handleFirestoreError(err, OperationType.CREATE, `firms/${firm.id}/members`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSendClientPortalInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteClientTarget || !inviteClientEmail.trim()) return;
+    setSaving(true);
+    setImportFeedback(null);
+    try {
+      const normalized = inviteClientEmail.trim().toLowerCase();
+      if ((inviteClientTarget.email || '').trim().toLowerCase() !== normalized) {
+        await updateDoc(doc(db, 'firms', firm.id, 'clients', inviteClientTarget.id), {
+          email: normalized,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const inviteId = await createInvite({
+        inviteeEmail: normalized,
+        inviteeName: inviteClientTarget.name,
+        role: 'client',
+        clientId: inviteClientTarget.id,
+        clientName: inviteClientTarget.name,
+      });
+      setImportFeedback(
+        `Client Portal invite ready for ${normalized}. Share link: ${window.location.origin}/?invite=${inviteId}`
+      );
+      setInviteClientTarget(null);
+      setInviteClientEmail('');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'invites');
     } finally {
       setSaving(false);
     }
@@ -194,6 +326,8 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
   };
 
   if (mode === 'firm') {
+    const pendingInvites = data.invites.filter((i) => i.role !== 'client');
+
     return (
       <div className="space-y-6">
         <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-wrap items-start justify-between gap-4">
@@ -207,19 +341,30 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
               <span>·</span>
               <span>GSTIN: {firm.gstin || 'Not Set'}</span>
               <span>·</span>
-              <span>Plan: {firm.plan.toUpperCase()}</span>
+              <span>
+                Seats: {data.members.length}
+                {Number.isFinite(memberQuota.limit) ? `/${memberQuota.limit}` : ' (Unlimited)'}
+              </span>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowAddMember(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0B1F3A] text-white text-xs font-medium rounded-lg hover:bg-[#132C4E] whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Staff / Article</span>
-          </button>
+          {data.isFirmOwner && (
+            <button
+              type="button"
+              onClick={() => setShowAddMember(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0B1F3A] text-white text-xs font-medium rounded-lg hover:bg-[#132C4E] whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add / Invite Staff</span>
+            </button>
+          )}
         </div>
+
+        {memberFeedback && (
+          <div className="p-3.5 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900">
+            {memberFeedback}
+          </div>
+        )}
 
         {/* Branches & Team Table */}
         <div className="bg-white border border-slate-200 rounded-xl p-6">
@@ -241,37 +386,111 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
                   <th className="pb-2.5 font-medium">Role & Designation</th>
                   <th className="pb-2.5 font-medium">Department</th>
                   <th className="pb-2.5 font-medium">Branch</th>
-                  <th className="pb-2.5 font-medium">Attendance (Click to cycle)</th>
+                  <th className="pb-2.5 font-medium text-right">Attendance & Invite</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {data.members.map((m) => (
-                  <tr key={m.id} className="hover:bg-slate-50">
-                    <td className="py-3 pr-4">
-                      <p className="font-medium text-slate-900">{m.name}</p>
-                      <p className="text-xs text-slate-500">{m.email}</p>
-                    </td>
-                    <td className="py-3 pr-4 text-xs">
-                      <span className="font-medium text-[#0B1F3A] capitalize">{m.role}</span>
-                      <span className="text-slate-500"> · {m.designation || 'Staff'}</span>
-                    </td>
-                    <td className="py-3 pr-4 text-xs text-slate-600">{m.department || 'General'}</td>
-                    <td className="py-3 pr-4 text-xs text-slate-600">{m.branch || 'HQ'}</td>
-                    <td className="py-3">
-                      <button
-                        type="button"
-                        onClick={() => cycleAttendance(m)}
-                        className="text-xs font-medium text-[#0D9488] hover:underline capitalize"
-                      >
-                        {(m.attendanceStatus || 'present').replace('_', ' ')}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {data.members.map((m) => {
+                  const hasGoogleLogin = m.id === firm.ownerId || Boolean(m.inviteId);
+                  return (
+                    <tr key={m.id} className="hover:bg-slate-50">
+                      <td className="py-3 pr-4">
+                        <p className="font-medium text-slate-900">{m.name}</p>
+                        <p className="text-xs text-slate-500">{m.email}</p>
+                      </td>
+                      <td className="py-3 pr-4 text-xs">
+                        <span className="font-medium text-[#0B1F3A] capitalize">{m.role}</span>
+                        <span className="text-slate-500"> · {m.designation || 'Staff'}</span>
+                      </td>
+                      <td className="py-3 pr-4 text-xs text-slate-600">{m.department || 'General'}</td>
+                      <td className="py-3 pr-4 text-xs text-slate-600">{m.branch || 'HQ'}</td>
+                      <td className="py-3 text-right space-x-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => cycleAttendance(m)}
+                          className="text-xs font-medium text-[#0D9488] hover:underline capitalize"
+                        >
+                          {(m.attendanceStatus || 'present').replace('_', ' ')}
+                        </button>
+                        {data.isFirmOwner && !hasGoogleLogin && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const invId = await createInvite({
+                                inviteeEmail: m.email,
+                                inviteeName: m.name,
+                                role: m.role,
+                                designation: m.designation,
+                                department: m.department,
+                                branch: m.branch,
+                              });
+                              setMemberFeedback(
+                                `Invite generated for ${m.email}. Share link: ${window.location.origin}/?invite=${invId}`
+                              );
+                            }}
+                            className="text-xs font-medium text-[#0B1F3A] hover:underline"
+                          >
+                            Invite Login
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
+
+        {/* Pending & Accepted Staff Invitations */}
+        {data.isFirmOwner && pendingInvites.length > 0 && (
+          <div className="bg-white border border-slate-200 rounded-xl p-6">
+            <h3 className="text-sm font-semibold text-[#0B1F3A] mb-3">Team Google Sign-In Invitations ({pendingInvites.length})</h3>
+            <div className="space-y-2">
+              {pendingInvites.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <p className="font-medium text-slate-900">
+                      {inv.inviteeName} ({inv.inviteeEmail})
+                    </p>
+                    <p className="text-slate-500 capitalize">
+                      Role: {inv.role} · Status: <strong>{inv.status}</strong>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {inv.status === 'pending' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => copyInviteUrl(inv.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-300 bg-white rounded text-slate-700 hover:bg-slate-100"
+                        >
+                          {copiedInviteId === inv.id ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedInviteId === inv.id ? 'Copied' : 'Copy Link'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => revokeInvite(inv)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-red-700 hover:bg-red-50 rounded"
+                        >
+                          <XCircle className="w-3 h-3" />
+                          <span>Revoke</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {showAddMember && (
           <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
@@ -279,7 +498,7 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
               onSubmit={handleAddMember}
               className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4"
             >
-              <h3 className="text-lg font-bold text-[#0B1F3A]">Add Team Member</h3>
+              <h3 className="text-lg font-bold text-[#0B1F3A]">Add / Invite Team Member</h3>
               <input
                 type="text"
                 required
@@ -291,7 +510,7 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
               <input
                 type="email"
                 required
-                placeholder="Work Email"
+                placeholder="Google Workspace / Gmail Address"
                 value={memberForm.email}
                 onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -322,6 +541,15 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
                 onChange={(e) => setMemberForm({ ...memberForm, department: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={memberForm.sendInvite}
+                  onChange={(e) => setMemberForm({ ...memberForm, sendInvite: e.target.checked })}
+                  className="accent-[#0D9488]"
+                />
+                <span>Generate Google Sign-In invite link for this staff member</span>
+              </label>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -335,7 +563,7 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
                   disabled={saving}
                   className="px-4 py-2 bg-[#0B1F3A] text-white text-xs font-medium rounded-lg"
                 >
-                  {saving ? 'Saving...' : 'Add Member'}
+                  {saving ? 'Saving...' : memberForm.sendInvite ? 'Create Invite Link' : 'Add to Roster'}
                 </button>
               </div>
             </form>
@@ -346,12 +574,17 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
   }
 
   // Module B: Client CRM
+  const clientInvites = data.invites.filter((i) => i.role === 'client');
+
   return (
     <div className="space-y-6">
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[#0D9488]">Module B · Client Relationship Management</p>
-          <h2 className="text-lg font-bold text-[#0B1F3A]">Client Master & KYC Register ({data.clients.length})</h2>
+          <h2 className="text-lg font-bold text-[#0B1F3A]">
+            Client Master & KYC Register ({data.clients.length}
+            {Number.isFinite(clientQuota.limit) ? `/${clientQuota.limit}` : ''})
+          </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <label className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-slate-300 bg-white text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap">
@@ -435,7 +668,7 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
                 <th className="pb-2.5 font-medium">PAN / TAN</th>
                 <th className="pb-2.5 font-medium">GSTIN / CIN</th>
                 <th className="pb-2.5 font-medium">Risk & KYC</th>
-                <th className="pb-2.5 font-medium text-right">Status</th>
+                <th className="pb-2.5 font-medium text-right">Client Portal</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -446,39 +679,107 @@ export const FirmAndCrmView: React.FC<FirmAndCrmViewProps> = ({ mode, data }) =>
                   </td>
                 </tr>
               ) : (
-                filteredClients.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="py-3 pr-4">
-                      <p className="font-medium text-slate-900">{c.name}</p>
-                      <p className="text-xs text-slate-500">
-                        {c.entityType} · {c.groupName || 'General'}
-                      </p>
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-xs text-slate-700">
-                      <div>PAN: {c.pan}</div>
-                      {c.tan && <div className="text-slate-500">TAN: {c.tan}</div>}
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-xs text-slate-700">
-                      <div>{c.gstin || 'Unregistered'}</div>
-                      {c.cin && <div className="text-slate-500">{c.cin}</div>}
-                    </td>
-                    <td className="py-3 pr-4 text-xs">
-                      <span className={c.riskLevel === 'High' ? 'text-red-700 font-medium' : 'text-slate-700'}>
-                        Risk: {c.riskLevel}
-                      </span>
-                      <span className="text-slate-400"> · </span>
-                      <span className={c.kycStatus === 'Verified' ? 'text-emerald-700' : 'text-amber-700'}>
-                        KYC: {c.kycStatus}
-                      </span>
-                    </td>
-                    <td className="py-3 text-right text-xs font-medium text-[#0B1F3A]">{c.status}</td>
-                  </tr>
-                ))
+                filteredClients.map((c) => {
+                  const pendingInvite = clientInvites.find((i) => i.clientId === c.id && i.status === 'pending');
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-50">
+                      <td className="py-3 pr-4">
+                        <p className="font-medium text-slate-900">{c.name}</p>
+                        <p className="text-xs text-slate-500">
+                          {c.entityType} · {c.groupName || 'General'}
+                        </p>
+                      </td>
+                      <td className="py-3 pr-4 font-mono text-xs text-slate-700">
+                        <div>PAN: {c.pan}</div>
+                        {c.tan && <div className="text-slate-500">TAN: {c.tan}</div>}
+                      </td>
+                      <td className="py-3 pr-4 font-mono text-xs text-slate-700">
+                        <div>{c.gstin || 'Unregistered'}</div>
+                        {c.cin && <div className="text-slate-500">{c.cin}</div>}
+                      </td>
+                      <td className="py-3 pr-4 text-xs">
+                        <span className={c.riskLevel === 'High' ? 'text-red-700 font-medium' : 'text-slate-700'}>
+                          Risk: {c.riskLevel}
+                        </span>
+                        <span className="text-slate-400"> · </span>
+                        <span className={c.kycStatus === 'Verified' ? 'text-emerald-700' : 'text-amber-700'}>
+                          KYC: {c.kycStatus}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right text-xs whitespace-nowrap">
+                        {c.clientUid ? (
+                          <span className="font-medium text-emerald-700">Portal Linked</span>
+                        ) : pendingInvite ? (
+                          <button
+                            type="button"
+                            onClick={() => copyInviteUrl(pendingInvite.id)}
+                            className="inline-flex items-center gap-1 font-medium text-[#0D9488] hover:underline"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>{copiedInviteId === pendingInvite.id ? 'Copied Link' : 'Copy Portal Link'}</span>
+                          </button>
+                        ) : data.isFirmOwner ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInviteClientTarget(c);
+                              setInviteClientEmail(c.email || '');
+                            }}
+                            className="inline-flex items-center gap-1 font-medium text-[#0B1F3A] hover:text-[#0D9488]"
+                          >
+                            <MailPlus className="w-3.5 h-3.5" />
+                            <span>Invite Portal</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">{c.status}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {inviteClientTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSendClientPortalInvite}
+            className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4"
+          >
+            <h3 className="text-lg font-bold text-[#0B1F3A]">Invite Client to Branded Portal</h3>
+            <p className="text-xs text-slate-600">
+              Client: <strong>{inviteClientTarget.name}</strong>. When they sign in with this verified Google email, they will get isolated access to their own documents, tasks, and invoices.
+            </p>
+            <input
+              type="email"
+              required
+              placeholder="Client Google Email Address"
+              value={inviteClientEmail}
+              onChange={(e) => setInviteClientEmail(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setInviteClientTarget(null)}
+                className="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 bg-[#0D9488] text-white text-xs font-medium rounded-lg"
+              >
+                {saving ? 'Generating...' : 'Create Portal Invite'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {showAddClient && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">

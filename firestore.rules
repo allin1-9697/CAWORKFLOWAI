@@ -61,6 +61,12 @@ service cloud.firestore {
       return isFirmOwner(firmId) || isFirmStaff(firmId) || isSuperAdmin();
     }
 
+    function isUserLinkedToFirm(firmId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.firmId == firmId;
+    }
+
     // --- Validation Blueprints ---
 
     function isValidUserProfile(data, userId) {
@@ -79,7 +85,7 @@ service cloud.firestore {
 
     function isValidFirm(data, firmId) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'plan', 'subscriptionStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'ownerId', 'name', 'icaiFrn', 'pan', 'gstin', 'city', 'state', 'plan', 'billingCycle', 'subscriptionStatus', 'branches', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'name', 'icaiFrn', 'pan', 'gstin', 'city', 'state', 'plan', 'billingCycle', 'subscriptionStatus', 'branches', 'trialEndsAtMs', 'requestedPlan', 'planNote', 'aiRunsUsed', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id == firmId && isValidId(data.id) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
@@ -92,13 +98,17 @@ service cloud.firestore {
         (!('billingCycle' in data) || data.billingCycle in ['monthly', 'annual']) &&
         data.subscriptionStatus in ['active', 'trialing', 'past_due', 'cancelled'] &&
         (!('branches' in data) || (data.branches is list && data.branches.size() <= 20 && (data.branches.size() == 0 || data.branches[0] is string))) &&
+        (!('trialEndsAtMs' in data) || (data.trialEndsAtMs is number && data.trialEndsAtMs >= 0)) &&
+        (!('requestedPlan' in data) || data.requestedPlan in ['trial', 'starter', 'professional', 'enterprise']) &&
+        (!('planNote' in data) || (data.planNote is string && data.planNote.size() <= 500)) &&
+        (!('aiRunsUsed' in data) || (data.aiRunsUsed is number && data.aiRunsUsed >= 0)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidFirmMember(data, firmId, memberId) {
       return data.keys().hasAll(['id', 'firmId', 'firmOwnerId', 'name', 'email', 'role', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'firmId', 'firmOwnerId', 'name', 'email', 'designation', 'department', 'role', 'branch', 'attendanceStatus', 'activeTasksCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'firmId', 'firmOwnerId', 'name', 'email', 'designation', 'department', 'role', 'branch', 'attendanceStatus', 'activeTasksCount', 'inviteId', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id == memberId && isValidId(data.id) &&
         data.firmId is string && data.firmId == firmId &&
         data.firmOwnerId is string && isValidId(data.firmOwnerId) &&
@@ -110,6 +120,7 @@ service cloud.firestore {
         (!('branch' in data) || (data.branch is string && data.branch.size() <= 80)) &&
         (!('attendanceStatus' in data) || data.attendanceStatus in ['present', 'on_leave', 'remote', 'audit_site']) &&
         (!('activeTasksCount' in data) || (data.activeTasksCount is number && data.activeTasksCount >= 0)) &&
+        (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -278,7 +289,7 @@ service cloud.firestore {
 
     function isValidDocumentRecord(data, firmId, docId) {
       return data.keys().hasAll(['id', 'firmId', 'firmOwnerId', 'clientName', 'fileName', 'category', 'financialYear', 'verificationStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'firmId', 'firmOwnerId', 'clientUid', 'clientId', 'clientName', 'fileName', 'fileType', 'category', 'financialYear', 'partyName', 'pan', 'gstin', 'documentNumber', 'documentDate', 'taxableAmountInr', 'taxAmountInr', 'totalAmountInr', 'confidenceScore', 'flagReasons', 'extractedSummary', 'verificationStatus', 'version', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'firmId', 'firmOwnerId', 'assignedToUid', 'clientUid', 'clientId', 'clientName', 'fileName', 'fileType', 'category', 'financialYear', 'partyName', 'pan', 'gstin', 'documentNumber', 'documentDate', 'taxableAmountInr', 'taxAmountInr', 'totalAmountInr', 'confidenceScore', 'flagReasons', 'extractedSummary', 'verificationStatus', 'version', 'createdAt', 'updatedAt']) &&
         data.id is string && data.id == docId && isValidId(data.id) &&
         data.firmId is string && data.firmId == firmId &&
         data.firmOwnerId is string && isValidId(data.firmOwnerId) &&
@@ -299,6 +310,7 @@ service cloud.firestore {
         (!('flagReasons' in data) || (data.flagReasons is list && data.flagReasons.size() <= 10 && (data.flagReasons.size() == 0 || data.flagReasons[0] is string))) &&
         (!('extractedSummary' in data) || (data.extractedSummary is string && data.extractedSummary.size() <= 4000)) &&
         data.verificationStatus in ['Pending Review', 'Verified', 'Flagged'] &&
+        (!('assignedToUid' in data) || (data.assignedToUid is string && data.assignedToUid.size() <= 128)) &&
         (!('clientUid' in data) || (data.clientUid is string && data.clientUid.size() <= 128)) &&
         (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128)) &&
         (!('version' in data) || data.version is number) &&
@@ -369,6 +381,27 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidInvite(data, inviteId) {
+      return data.keys().hasAll(['id', 'firmId', 'firmOwnerId', 'firmName', 'inviteeEmail', 'inviteeName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'firmId', 'firmOwnerId', 'firmName', 'inviteeEmail', 'inviteeName', 'role', 'clientId', 'clientName', 'designation', 'department', 'branch', 'status', 'acceptedByUid', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == inviteId && isValidId(data.id) &&
+        data.firmId is string && isValidId(data.firmId) &&
+        data.firmOwnerId is string && isValidId(data.firmOwnerId) &&
+        data.firmName is string && data.firmName.size() >= 2 && data.firmName.size() <= 160 &&
+        data.inviteeEmail is string && data.inviteeEmail.size() >= 3 && data.inviteeEmail.size() <= 254 &&
+        data.inviteeName is string && data.inviteeName.size() >= 1 && data.inviteeName.size() <= 120 &&
+        data.role in ['partner', 'manager', 'article', 'staff', 'client'] &&
+        data.status in ['pending', 'accepted', 'revoked'] &&
+        (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128)) &&
+        (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 160)) &&
+        (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 80)) &&
+        (!('branch' in data) || (data.branch is string && data.branch.size() <= 80)) &&
+        (!('acceptedByUid' in data) || (data.acceptedByUid is string && isValidId(data.acceptedByUid))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /admins/{adminId} {
@@ -386,7 +419,7 @@ service cloud.firestore {
         isValidUserProfile(incoming(), userId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (incoming().role in ['partner', 'staff', 'client'] || (isBootstrappedSuperAdmin() && incoming().role == 'super_admin'));
+        (incoming().role in ['partner', 'manager', 'article', 'staff', 'client'] || (isBootstrappedSuperAdmin() && incoming().role == 'super_admin'));
       allow update: if isValidId(userId) &&
         isVerifiedUser() &&
         isValidUserProfile(incoming(), userId) &&
@@ -398,7 +431,13 @@ service cloud.firestore {
           (
             request.auth.uid == userId &&
             incoming().role == existing().role &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firmId', 'branchName', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firmId', 'clientId', 'branchName', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == userId &&
+            !('firmId' in existing()) &&
+            incoming().role in ['partner', 'manager', 'article', 'staff', 'client'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firmId', 'clientId', 'role', 'branchName', 'updatedAt'])
           )
         );
       allow delete: if isValidId(userId) && isSuperAdmin();
@@ -413,15 +452,68 @@ service cloud.firestore {
       allow update, delete: if isValidId(leadId) && isSuperAdmin();
     }
 
+    match /invites/{inviteId} {
+      allow get: if isValidId(inviteId) &&
+        isVerifiedUser() &&
+        (
+          existing().firmOwnerId == request.auth.uid ||
+          existing().inviteeEmail == request.auth.token.email.lower() ||
+          isSuperAdmin()
+        );
+      allow list: if isVerifiedUser() &&
+        (
+          resource.data.firmOwnerId == request.auth.uid ||
+          resource.data.inviteeEmail == request.auth.token.email.lower() ||
+          isBootstrappedSuperAdmin()
+        );
+      allow create: if isValidId(inviteId) &&
+        isVerifiedUser() &&
+        isValidInvite(incoming(), inviteId) &&
+        isFirmOwner(incoming().firmId) &&
+        incoming().firmOwnerId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().inviteeEmail == incoming().inviteeEmail.lower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId) &&
+        isVerifiedUser() &&
+        isValidInvite(incoming(), inviteId) &&
+        incoming().id == existing().id &&
+        incoming().firmId == existing().firmId &&
+        incoming().firmOwnerId == existing().firmOwnerId &&
+        incoming().inviteeEmail == existing().inviteeEmail &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            existing().firmOwnerId == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'revoked' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().status == 'pending' &&
+            existing().inviteeEmail == request.auth.token.email.lower() &&
+            incoming().status == 'accepted' &&
+            incoming().acceptedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(inviteId) && isVerifiedUser() && (existing().firmOwnerId == request.auth.uid || isSuperAdmin());
+    }
+
     match /firms/{firmId} {
-      allow get: if isValidId(firmId) && (isFirmAuthorized(firmId));
+      allow get: if isValidId(firmId) && (isFirmAuthorized(firmId) || isUserLinkedToFirm(firmId));
       allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isBootstrappedSuperAdmin());
       allow create: if isValidId(firmId) &&
         isVerifiedUser() &&
         isValidFirm(incoming(), firmId) &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (isSuperAdmin() || (incoming().plan == 'trial' && incoming().subscriptionStatus == 'trialing'));
       allow update: if isValidId(firmId) &&
         isVerifiedUser() &&
         isValidFirm(incoming(), firmId) &&
@@ -433,7 +525,7 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'icaiFrn', 'pan', 'gstin', 'city', 'state', 'plan', 'billingCycle', 'subscriptionStatus', 'branches', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'icaiFrn', 'pan', 'gstin', 'city', 'state', 'billingCycle', 'branches', 'requestedPlan', 'aiRunsUsed', 'updatedAt'])
           )
         );
       allow delete: if isValidId(firmId) && isSuperAdmin();
@@ -443,11 +535,25 @@ service cloud.firestore {
         allow get: if isValidId(firmId) && isValidId(memberId) && isFirmAuthorized(firmId);
         allow list: if isVerifiedUser() && (resource.data.firmOwnerId == request.auth.uid || resource.data.id == request.auth.uid || isBootstrappedSuperAdmin());
         allow create: if isValidId(firmId) && isValidId(memberId) &&
-          isFirmOwner(firmId) &&
+          isVerifiedUser() &&
           isValidFirmMember(incoming(), firmId, memberId) &&
-          incoming().firmOwnerId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
+          incoming().updatedAt == request.time &&
+          (
+            (isFirmOwner(firmId) && incoming().firmOwnerId == request.auth.uid) ||
+            (
+              memberId == request.auth.uid &&
+              incoming().firmOwnerId == get(/databases/$(database)/documents/firms/$(firmId)).data.ownerId &&
+              incoming().email.lower() == request.auth.token.email.lower() &&
+              'inviteId' in incoming() &&
+              isValidId(incoming().inviteId) &&
+              exists(/databases/$(database)/documents/invites/$(incoming().inviteId)) &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.firmId == firmId &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.inviteeEmail == request.auth.token.email.lower() &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.status == 'pending' &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.role == incoming().role
+            )
+          );
         allow update: if isValidId(firmId) && isValidId(memberId) &&
           isFirmAuthorized(firmId) &&
           isValidFirmMember(incoming(), firmId, memberId) &&
@@ -474,13 +580,23 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(firmId) && isValidId(clientId) &&
-          isFirmAuthorized(firmId) &&
+          isVerifiedUser() &&
           isValidClient(incoming(), firmId, clientId) &&
           incoming().firmId == existing().firmId &&
           incoming().firmOwnerId == existing().firmOwnerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (isSuperAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['assignedToUid', 'clientUid', 'name', 'entityType', 'pan', 'tan', 'gstin', 'cin', 'email', 'phone', 'groupName', 'riskLevel', 'kycStatus', 'status', 'updatedAt']));
+          (
+            isSuperAdmin() ||
+            (isFirmAuthorized(firmId) && incoming().diff(existing()).affectedKeys().hasOnly(['assignedToUid', 'clientUid', 'name', 'entityType', 'pan', 'tan', 'gstin', 'cin', 'email', 'phone', 'groupName', 'riskLevel', 'kycStatus', 'status', 'updatedAt'])) ||
+            (
+              !('clientUid' in existing()) &&
+              'email' in existing() &&
+              existing().email.lower() == request.auth.token.email.lower() &&
+              incoming().clientUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['clientUid', 'updatedAt'])
+            )
+          );
         allow delete: if isValidId(firmId) && isValidId(clientId) && (isFirmOwner(firmId) || isSuperAdmin());
       }
 
@@ -489,11 +605,21 @@ service cloud.firestore {
         allow get: if isValidId(firmId) && isValidId(taskId) && (isFirmAuthorized(firmId) || (isVerifiedUser() && existing().clientUid == request.auth.uid));
         allow list: if isVerifiedUser() && (resource.data.firmOwnerId == request.auth.uid || resource.data.assignedToUid == request.auth.uid || resource.data.clientUid == request.auth.uid || isBootstrappedSuperAdmin());
         allow create: if isValidId(firmId) && isValidId(taskId) &&
-          (isFirmOwner(firmId) || isFirmStaff(firmId)) &&
+          isVerifiedUser() &&
           isValidTask(incoming(), firmId, taskId) &&
           incoming().firmOwnerId == get(/databases/$(database)/documents/firms/$(firmId)).data.ownerId &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
+          incoming().updatedAt == request.time &&
+          (
+            isFirmOwner(firmId) ||
+            isFirmStaff(firmId) ||
+            (
+              isUserLinkedToFirm(firmId) &&
+              incoming().clientUid == request.auth.uid &&
+              incoming().module == 'General' &&
+              incoming().status == 'Pending'
+            )
+          );
         allow update: if isValidId(firmId) && isValidId(taskId) &&
           isFirmAuthorized(firmId) &&
           isValidTask(incoming(), firmId, taskId) &&
@@ -638,9 +764,9 @@ service cloud.firestore {
       // Subcollection: Document Intelligence Vault
       match /documents/{docId} {
         allow get: if isValidId(firmId) && isValidId(docId) && (isFirmAuthorized(firmId) || (isVerifiedUser() && existing().clientUid == request.auth.uid));
-        allow list: if isVerifiedUser() && (resource.data.firmOwnerId == request.auth.uid || resource.data.clientUid == request.auth.uid || isBootstrappedSuperAdmin());
+        allow list: if isVerifiedUser() && (resource.data.firmOwnerId == request.auth.uid || resource.data.assignedToUid == request.auth.uid || resource.data.clientUid == request.auth.uid || isBootstrappedSuperAdmin());
         allow create: if isValidId(firmId) && isValidId(docId) &&
-          (isFirmOwner(firmId) || isFirmStaff(firmId) || (isVerifiedUser() && incoming().clientUid == request.auth.uid)) &&
+          (isFirmOwner(firmId) || isFirmStaff(firmId) || (isUserLinkedToFirm(firmId) && incoming().clientUid == request.auth.uid)) &&
           isValidDocumentRecord(incoming(), firmId, docId) &&
           incoming().firmOwnerId == get(/databases/$(database)/documents/firms/$(firmId)).data.ownerId &&
           incoming().createdAt == request.time &&
@@ -652,7 +778,7 @@ service cloud.firestore {
           incoming().firmOwnerId == existing().firmOwnerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (isSuperAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['category', 'partyName', 'pan', 'gstin', 'documentNumber', 'documentDate', 'taxableAmountInr', 'taxAmountInr', 'totalAmountInr', 'confidenceScore', 'flagReasons', 'extractedSummary', 'verificationStatus', 'version', 'updatedAt']));
+          (isSuperAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['assignedToUid', 'clientUid', 'clientId', 'category', 'partyName', 'pan', 'gstin', 'documentNumber', 'documentDate', 'taxableAmountInr', 'taxAmountInr', 'totalAmountInr', 'confidenceScore', 'flagReasons', 'extractedSummary', 'verificationStatus', 'version', 'updatedAt']));
         allow delete: if isValidId(firmId) && isValidId(docId) && (isFirmOwner(firmId) || isSuperAdmin());
       }
 
@@ -673,14 +799,14 @@ service cloud.firestore {
           incoming().firmOwnerId == existing().firmOwnerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (isSuperAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dueDate', 'baseAmount', 'gstAmount', 'totalAmount', 'updatedAt']));
+          (isSuperAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['clientUid', 'status', 'dueDate', 'baseAmount', 'gstAmount', 'totalAmount', 'updatedAt']));
         allow delete: if isValidId(firmId) && isValidId(invoiceId) && (isFirmOwner(firmId) || isSuperAdmin());
       }
 
       // Subcollection: AI Agent Execution & Approval Audit Logs
       match /aiLogs/{logId} {
         allow get: if isValidId(firmId) && isValidId(logId) && isFirmAuthorized(firmId);
-        allow list: if isVerifiedUser() && (resource.data.firmOwnerId == request.auth.uid || isBootstrappedSuperAdmin());
+        allow list: if isVerifiedUser() && (resource.data.firmOwnerId == request.auth.uid || resource.data.executedByUid == request.auth.uid || isBootstrappedSuperAdmin());
         allow create: if isValidId(firmId) && isValidId(logId) &&
           (isFirmOwner(firmId) || isFirmStaff(firmId)) &&
           isValidAiAuditLog(incoming(), firmId, logId) &&

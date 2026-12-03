@@ -1,8 +1,8 @@
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Calculator, FileCheck, Plus, RefreshCw } from 'lucide-react';
+import { Calculator, FileCheck, FileSpreadsheet, Plus, RefreshCw, Save, Upload } from 'lucide-react';
 import React, { useState } from 'react';
 import type { WorkspaceDataState } from '../../hooks/useFirmWorkspace';
-import { formatInr } from '../../lib/exports';
+import { exportRowsToExcel, formatInr, parseGstInvoicesFile, type GstInvoiceRow } from '../../lib/exports';
 import { db, getAuthHeaders, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { makeSafeId } from '../../lib/validators';
 import type { GstRecord, TaxReturn } from '../../types/ca360';
@@ -23,7 +23,8 @@ interface ReconResult {
     missingInBooksCount: number;
   };
   missingIn2B: Array<{ invoiceNo: string; gstin: string; supplier: string; taxAmount: number }>;
-  mismatched: Array<{ invoiceNo: string; supplier: string; booksTax: number; portalTax: number; difference: number }>;
+  mismatched: Array<{ invoiceNo: string; gstin?: string; supplier: string; booksTax: number; portalTax: number; difference: number }>;
+  missingInBooks?: Array<{ invoiceNo: string; gstin: string; supplier: string; taxAmount: number }>;
   aiAdvice: string;
 }
 
@@ -50,6 +51,18 @@ interface TaxComparisonApiResponse {
   aiWorkingNote: string;
 }
 
+const SAMPLE_PURCHASE_REGISTER: GstInvoiceRow[] = [
+  { invoiceNo: 'INV-2041', gstin: '27AAACA8910L1Z1', supplier: 'Apex Alloys Pvt Ltd', taxableValue: 240000, taxAmount: 43200 },
+  { invoiceNo: 'INV-8812', gstin: '27AAACB4412M1Z9', supplier: 'Metro Tooling Co', taxableValue: 95000, taxAmount: 17100 },
+  { invoiceNo: 'INV-1099', gstin: '29AAACC1122K1Z3', supplier: 'Southern Bearings LLP', taxableValue: 62000, taxAmount: 11160 },
+];
+
+const SAMPLE_GSTR2B: GstInvoiceRow[] = [
+  { invoiceNo: 'INV-2041', gstin: '27AAACA8910L1Z1', supplier: 'Apex Alloys Pvt Ltd', taxableValue: 240000, taxAmount: 43200 },
+  { invoiceNo: 'INV-8812', gstin: '27AAACB4412M1Z9', supplier: 'Metro Tooling Co', taxableValue: 85000, taxAmount: 15300 },
+  { invoiceNo: 'INV-3390', gstin: '27AAACD9988P1Z2', supplier: 'Western Logistics India', taxableValue: 40000, taxAmount: 7200 },
+];
+
 export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
   const firm = data.firm;
 
@@ -65,9 +78,16 @@ export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
     itcMismatch: 0,
     notes: '',
   });
+  const [reconClientName, setReconClientName] = useState(data.clients[0]?.name || 'Sahyadri Precision Components Pvt Ltd');
+  const [reconPeriod, setReconPeriod] = useState('Dec 2026');
+  const [purchaseRows, setPurchaseRows] = useState<GstInvoiceRow[]>([]);
+  const [gstr2bRows, setGstr2bRows] = useState<GstInvoiceRow[]>([]);
+  const [purchaseFileName, setPurchaseFileName] = useState<string>('');
+  const [portalFileName, setPortalFileName] = useState<string>('');
   const [reconLoading, setReconLoading] = useState(false);
   const [reconResult, setReconResult] = useState<ReconResult | null>(null);
   const [reconError, setReconError] = useState<string | null>(null);
+  const [reconSavedMsg, setReconSavedMsg] = useState<string | null>(null);
 
   // Income Tax State
   const [showAddItr, setShowAddItr] = useState(false);
@@ -139,8 +159,54 @@ export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
     }
   };
 
-  const runSample2bReconciliation = async () => {
+  const handleUploadPurchaseFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
     setReconError(null);
+    try {
+      const parsed = await parseGstInvoicesFile(file);
+      if (parsed.length === 0) {
+        setReconError(`No valid invoices found in "${file.name}". Ensure columns include InvoiceNo, GSTIN, and TaxAmount (or IGST/CGST/SGST).`);
+        return;
+      }
+      setPurchaseRows(parsed);
+      setPurchaseFileName(`${file.name} (${parsed.length} rows)`);
+    } catch (err) {
+      setReconError(err instanceof Error ? err.message : 'Unable to parse Purchase Register file.');
+    }
+  };
+
+  const handleUpload2BFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setReconError(null);
+    try {
+      const parsed = await parseGstInvoicesFile(file);
+      if (parsed.length === 0) {
+        setReconError(`No valid B2B invoices found in "${file.name}". Supports GSTN GSTR-2B JSON or Excel/CSV.`);
+        return;
+      }
+      setGstr2bRows(parsed);
+      setPortalFileName(`${file.name} (${parsed.length} rows)`);
+    } catch (err) {
+      setReconError(err instanceof Error ? err.message : 'Unable to parse GSTR-2B file.');
+    }
+  };
+
+  const run2bReconciliation = async (useSample = false) => {
+    setReconError(null);
+    setReconSavedMsg(null);
+    const books = useSample || purchaseRows.length === 0 ? SAMPLE_PURCHASE_REGISTER : purchaseRows;
+    const portal = useSample || gstr2bRows.length === 0 ? SAMPLE_GSTR2B : gstr2bRows;
+    if (useSample) {
+      setPurchaseRows(SAMPLE_PURCHASE_REGISTER);
+      setGstr2bRows(SAMPLE_GSTR2B);
+      setPurchaseFileName('Sample Purchase Register (3 rows)');
+      setPortalFileName('Sample GSTR-2B (3 rows)');
+    }
+
     setReconLoading(true);
     try {
       const headers = await getAuthHeaders();
@@ -148,17 +214,10 @@ export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          clientName: data.clients[0]?.name || 'Sahyadri Precision Components Pvt Ltd',
-          period: 'Nov 2026',
-          purchaseRegister: [
-            { invoiceNo: 'INV-2041', gstin: '27AAACA8910L1Z1', supplier: 'Apex Alloys Pvt Ltd', taxableValue: 240000, taxAmount: 43200 },
-            { invoiceNo: 'INV-8812', gstin: '27AAACB4412M1Z9', supplier: 'Metro Tooling Co', taxableValue: 95000, taxAmount: 17100 },
-            { invoiceNo: 'INV-1099', gstin: '29AAACC1122K1Z3', supplier: 'Southern Bearings LLP', taxableValue: 62000, taxAmount: 11160 },
-          ],
-          gstr2bData: [
-            { invoiceNo: 'INV-2041', gstin: '27AAACA8910L1Z1', supplier: 'Apex Alloys Pvt Ltd', taxableValue: 240000, taxAmount: 43200 },
-            { invoiceNo: 'INV-8812', gstin: '27AAACB4412M1Z9', supplier: 'Metro Tooling Co', taxableValue: 85000, taxAmount: 15300 },
-          ],
+          clientName: reconClientName || data.clients[0]?.name || 'Client Entity',
+          period: reconPeriod || 'Dec 2026',
+          purchaseRegister: books,
+          gstr2bData: portal,
         }),
       });
       const json = await res.json();
@@ -169,6 +228,72 @@ export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
     } finally {
       setReconLoading(false);
     }
+  };
+
+  const saveReconToGstRegister = async () => {
+    if (!reconResult) return;
+    const matchedClient = data.clients.find((c) => c.name === reconClientName);
+    const recordId = makeSafeId('gst');
+    try {
+      await setDoc(doc(db, 'firms', firm.id, 'gstRecords', recordId), {
+        id: recordId,
+        firmId: firm.id,
+        firmOwnerId: firm.ownerId,
+        ...(matchedClient ? { clientId: matchedClient.id } : {}),
+        clientName: reconClientName,
+        gstin: matchedClient?.gstin || '27AABCS1429B1Z5',
+        returnType: 'ITC-Recon',
+        period: reconPeriod,
+        status: reconResult.summary.itcAtRisk > 0 ? 'Data Pending' : 'Reconciled',
+        outputTax: 0,
+        itcClaimed: reconResult.summary.totalItcBooks,
+        itcMismatch: reconResult.summary.itcAtRisk,
+        notes: `Matched: ${reconResult.summary.matchedCount} | Missing 2B: ${reconResult.summary.missingIn2BCount} | Variance: ${reconResult.summary.mismatchedCount}`.slice(0, 1900),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setReconSavedMsg('ITC reconciliation summary saved to GST Workflow Register below.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `firms/${firm.id}/gstRecords/${recordId}`);
+    }
+  };
+
+  const exportReconExcel = () => {
+    if (!reconResult) return;
+    const rows: Record<string, unknown>[] = [
+      ...reconResult.missingIn2B.map((m) => ({
+        Category: 'Missing in GSTR-2B',
+        InvoiceNo: m.invoiceNo,
+        GSTIN: m.gstin,
+        Supplier: m.supplier,
+        BooksTax: m.taxAmount,
+        PortalTax: 0,
+        Variance: m.taxAmount,
+      })),
+      ...reconResult.mismatched.map((m) => ({
+        Category: 'Tax Variance',
+        InvoiceNo: m.invoiceNo,
+        GSTIN: m.gstin || '',
+        Supplier: m.supplier,
+        BooksTax: m.booksTax,
+        PortalTax: m.portalTax,
+        Variance: m.difference,
+      })),
+      ...(reconResult.missingInBooks || []).map((m) => ({
+        Category: 'Unrecorded in Books (In 2B)',
+        InvoiceNo: m.invoiceNo,
+        GSTIN: m.gstin,
+        Supplier: m.supplier,
+        BooksTax: 0,
+        PortalTax: m.taxAmount,
+        Variance: -m.taxAmount,
+      })),
+    ];
+    exportRowsToExcel(
+      rows.length > 0 ? rows : [{ Category: 'All Matched', BooksITC: reconResult.summary.totalItcBooks, PortalITC: reconResult.summary.totalItc2B }],
+      'GSTR2B_Recon',
+      `CA360_GSTR2B_Recon_${reconPeriod.replace(/\s+/g, '_')}.xlsx`
+    );
   };
 
   const handleCreateItr = async (e: React.FormEvent) => {
@@ -249,19 +374,10 @@ export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
             <p className="text-xs font-medium text-[#0D9488]">Module C · GST Compliance & ITC Control</p>
             <h2 className="text-lg font-bold text-[#0B1F3A]">GSTR-1, GSTR-3B, 2B Reconciliation & Notices</h2>
             <p className="text-xs text-slate-500">
-              Practice workflow tracker · Government portal submission requires authorized GSP credentials.
+              Upload client Purchase Register & GSTR-2B (Excel/CSV/JSON) or run a sample match below.
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              disabled={reconLoading}
-              onClick={runSample2bReconciliation}
-              className="inline-flex items-center gap-1.5 px-4 py-2 border border-[#0D9488] text-[#0D9488] text-xs font-medium rounded-lg hover:bg-teal-50 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${reconLoading ? 'animate-spin' : ''}`} />
-              <span>{reconLoading ? 'Reconciling Books vs 2B...' : 'Run GSTR-2B ITC Match'}</span>
-            </button>
             <button
               type="button"
               onClick={() => setShowAddGst(true)}
@@ -273,8 +389,101 @@ export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
           </div>
         </div>
 
+        {/* File-Driven GSTR-2B vs Purchase Register Workbench */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#0B1F3A]">GSTR-2B vs Purchase Register ITC Matcher</h3>
+              <p className="text-xs text-slate-500">
+                Supports Tally/Zoho/Busy Excel & CSV exports as well as official GSTN GSTR-2B JSON files.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={reconClientName}
+                onChange={(e) => setReconClientName(e.target.value)}
+                className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+              >
+                {data.clients.length === 0 ? (
+                  <option value={reconClientName}>{reconClientName}</option>
+                ) : (
+                  data.clients.map((c) => (
+                    <option key={c.id} value={c.name}>{c.name}</option>
+                  ))
+                )}
+              </select>
+              <input
+                type="text"
+                value={reconPeriod}
+                onChange={(e) => setReconPeriod(e.target.value)}
+                placeholder="Period (e.g. Dec 2026)"
+                className="w-28 px-3 py-1.5 border border-slate-300 rounded-lg text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            <label className="p-4 border border-dashed border-slate-300 rounded-xl flex items-center justify-between gap-3 cursor-pointer hover:border-[#0D9488] bg-slate-50/70">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#0B1F3A]">1. Upload Purchase Register</p>
+                <p className="text-xs text-slate-500 truncate mt-0.5">
+                  {purchaseFileName || 'Excel / CSV / JSON (InvoiceNo, GSTIN, TaxAmount)'}
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 shrink-0">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Choose File</span>
+              </span>
+              <input type="file" accept=".xlsx,.xls,.csv,.json" onChange={handleUploadPurchaseFile} className="hidden" />
+            </label>
+
+            <label className="p-4 border border-dashed border-slate-300 rounded-xl flex items-center justify-between gap-3 cursor-pointer hover:border-[#0D9488] bg-slate-50/70">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#0B1F3A]">2. Upload GSTR-2B Portal Data</p>
+                <p className="text-xs text-slate-500 truncate mt-0.5">
+                  {portalFileName || 'GSTN GSTR-2B JSON or Excel / CSV export'}
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 shrink-0">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Choose File</span>
+              </span>
+              <input type="file" accept=".xlsx,.xls,.csv,.json" onChange={handleUpload2BFile} className="hidden" />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={reconLoading}
+              onClick={() => run2bReconciliation(false)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0D9488] text-white text-xs font-medium rounded-lg hover:bg-[#0F766E] disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${reconLoading ? 'animate-spin' : ''}`} />
+              <span>
+                {reconLoading
+                  ? 'Reconciling Books vs 2B...'
+                  : purchaseRows.length > 0 && gstr2bRows.length > 0
+                  ? 'Run Reconciliation on Uploaded Files'
+                  : 'Run Sample GSTR-2B Match'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={reconLoading}
+              onClick={() => run2bReconciliation(true)}
+              className="px-3.5 py-2 border border-slate-300 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-50"
+            >
+              Load Sample Dataset
+            </button>
+          </div>
+        </div>
+
         {reconError && (
           <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800">{reconError}</div>
+        )}
+        {reconSavedMsg && (
+          <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900">{reconSavedMsg}</div>
         )}
 
         {reconResult && (
@@ -282,29 +491,57 @@ export const GstAndTaxView: React.FC<GstAndTaxViewProps> = ({ mode, data }) => {
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
                 <h3 className="text-sm font-bold text-[#0B1F3A]">GSTR-2B vs Purchase Register Reconciliation Output</h3>
-                <p className="text-xs text-slate-500">Server-verified arithmetic + Gemini GST AI Agent summary</p>
+                <p className="text-xs text-slate-500">
+                  Matched: {reconResult.summary.matchedCount} · Missing 2B: {reconResult.summary.missingIn2BCount} · Variance: {reconResult.summary.mismatchedCount} · Unrecorded in Books: {reconResult.summary.missingInBooksCount}
+                </p>
               </div>
-              <div className="flex gap-6 text-xs font-mono tabular-nums">
+              <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
                 <div>Books ITC: <strong>{formatInr(reconResult.summary.totalItcBooks)}</strong></div>
                 <div>2B ITC: <strong>{formatInr(reconResult.summary.totalItc2B)}</strong></div>
                 <div className="text-red-700">ITC at Risk: <strong>{formatInr(reconResult.summary.itcAtRisk)}</strong></div>
+                <button
+                  type="button"
+                  onClick={exportReconExcel}
+                  className="font-sans inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Export Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={saveReconToGstRegister}
+                  className="font-sans inline-flex items-center gap-1 px-3 py-1.5 bg-[#0B1F3A] text-white rounded-lg hover:bg-[#132C4E]"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save to Register</span>
+                </button>
               </div>
             </div>
             <div className="grid md:grid-cols-2 gap-4 text-xs">
-              <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
+              <div className="p-4 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5">
                 <p className="font-semibold text-[#0B1F3A] mb-2">
-                  Missing in GSTR-2B ({reconResult.missingIn2B.length}) & Mismatches ({reconResult.mismatched.length})
+                  Exceptions ({reconResult.missingIn2B.length + reconResult.mismatched.length + (reconResult.missingInBooks?.length || 0)})
                 </p>
                 {reconResult.missingIn2B.map((m) => (
-                  <p key={m.invoiceNo} className="text-red-700 py-1">
+                  <p key={`m2b_${m.gstin}_${m.invoiceNo}`} className="text-red-700">
                     {m.invoiceNo} · {m.supplier} · Missing in 2B ({formatInr(m.taxAmount)})
                   </p>
                 ))}
                 {reconResult.mismatched.map((m) => (
-                  <p key={m.invoiceNo} className="text-amber-800 py-1">
-                    {m.invoiceNo} · {m.supplier} · Variance {formatInr(m.difference)}
+                  <p key={`var_${m.invoiceNo}`} className="text-amber-800">
+                    {m.invoiceNo} · {m.supplier} · Tax variance {formatInr(m.difference)}
                   </p>
                 ))}
+                {(reconResult.missingInBooks || []).map((m) => (
+                  <p key={`mib_${m.gstin}_${m.invoiceNo}`} className="text-sky-800">
+                    {m.invoiceNo} · {m.supplier} · Present in 2B, unrecorded in Books ({formatInr(m.taxAmount)})
+                  </p>
+                ))}
+                {reconResult.missingIn2B.length === 0 &&
+                  reconResult.mismatched.length === 0 &&
+                  (reconResult.missingInBooks || []).length === 0 && (
+                    <p className="text-emerald-700">100% matched across Purchase Register and GSTR-2B.</p>
+                  )}
               </div>
               <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
                 <p className="font-semibold text-[#0B1F3A] mb-2">AI GST Review Summary</p>

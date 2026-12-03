@@ -11,7 +11,8 @@ import {
 import React, { useMemo, useState } from 'react';
 import type { WorkspaceDataState } from '../../hooks/useFirmWorkspace';
 import { exportRowsToExcel, formatInr } from '../../lib/exports';
-import { db, getAuthHeaders, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { auth, db, getAuthHeaders, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { checkQuota } from '../../lib/plans';
 import { clampStr, makeSafeId } from '../../lib/validators';
 import type { DocumentRecord } from '../../types/ca360';
 
@@ -126,6 +127,17 @@ export const DocumentProcessingView: React.FC<DocumentProcessingViewProps> = ({ 
   const processFile = async (file: File) => {
     setOcrError(null);
     setLastProcessNote(null);
+
+    const usedRuns = Math.max(
+      firm.aiRunsUsed || 0,
+      data.aiLogs.length + data.documents.filter((d) => d.confidenceScore !== undefined).length
+    );
+    const quota = checkQuota(firm, 'aiRuns', usedRuns);
+    if (!quota.allowed) {
+      setOcrError(quota.message || 'Monthly AI & OCR quota reached.');
+      return;
+    }
+
     if (file.size > 6 * 1024 * 1024) {
       setOcrError('File exceeds 6 MB upload limit. Please upload a smaller PDF or image.');
       return;
@@ -188,11 +200,24 @@ export const DocumentProcessingView: React.FC<DocumentProcessingViewProps> = ({ 
       const verificationStatus: DocumentRecord['verificationStatus'] =
         json.recommendedStatus === 'Flagged' ? 'Flagged' : 'Pending Review';
 
+      const matchedClient = data.clients.find((c) => c.name === effectiveClientName);
+      const resolvedClientId = data.isClientUser
+        ? data.userProfile?.clientId || matchedClient?.id
+        : matchedClient?.id;
+      const resolvedClientUid = data.isClientUser
+        ? auth.currentUser?.uid || matchedClient?.clientUid
+        : matchedClient?.clientUid;
+      const resolvedAssignedUid =
+        data.isStaffMember && auth.currentUser?.uid ? auth.currentUser.uid : firm.ownerId;
+
       setOcrStage('Saving structured extraction to Firestore...');
       await setDoc(doc(db, 'firms', firm.id, 'documents', docId), {
         id: docId,
         firmId: firm.id,
         firmOwnerId: firm.ownerId,
+        assignedToUid: resolvedAssignedUid,
+        ...(resolvedClientId ? { clientId: resolvedClientId } : {}),
+        ...(resolvedClientUid ? { clientUid: resolvedClientUid } : {}),
         clientName: clampStr(effectiveClientName, 160) || 'General Client',
         fileName: clampStr(file.name, 240) || 'document',
         fileType: clampStr(file.type || 'document', 40),
@@ -214,6 +239,13 @@ export const DocumentProcessingView: React.FC<DocumentProcessingViewProps> = ({ 
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      if (data.isFirmOwner) {
+        updateDoc(doc(db, 'firms', firm.id), {
+          aiRunsUsed: usedRuns + 1,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
 
       setLastProcessNote(
         verificationStatus === 'Flagged'
@@ -667,26 +699,28 @@ export const DocumentProcessingView: React.FC<DocumentProcessingViewProps> = ({ 
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={savingReview}
-                onClick={() => handleSaveReview('Verified')}
-                className="flex-1 py-2 px-3 bg-[#0D9488] text-white text-xs font-medium rounded-lg hover:bg-[#0F766E] disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{savingReview ? 'Saving...' : 'Save & Verify'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={savingReview}
-                onClick={() => handleSaveReview('Flagged')}
-                className="py-2 px-3 border border-red-300 text-red-700 text-xs font-medium rounded-lg hover:bg-red-50 disabled:opacity-60 inline-flex items-center gap-1.5"
-              >
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>Keep Flagged</span>
-              </button>
-            </div>
+            {!data.isClientUser && (
+              <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={savingReview}
+                  onClick={() => handleSaveReview('Verified')}
+                  className="flex-1 py-2 px-3 bg-[#0D9488] text-white text-xs font-medium rounded-lg hover:bg-[#0F766E] disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{savingReview ? 'Saving...' : 'Save & Verify'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingReview}
+                  onClick={() => handleSaveReview('Flagged')}
+                  className="py-2 px-3 border border-red-300 text-red-700 text-xs font-medium rounded-lg hover:bg-red-50 disabled:opacity-60 inline-flex items-center gap-1.5"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>Keep Flagged</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -9,6 +9,7 @@ import type {
   DemoLead,
   DocumentRecord,
   Firm,
+  FirmInvite,
   FirmMember,
   GstRecord,
   Invoice,
@@ -17,10 +18,17 @@ import type {
   PayrollRun,
   Task,
   TaxReturn,
+  UserProfile,
+  UserRole,
 } from '../types/ca360';
 
 export interface WorkspaceDataState {
   firm: Firm | null;
+  userProfile: UserProfile | null;
+  userRole: UserRole;
+  isFirmOwner: boolean;
+  isClientUser: boolean;
+  isStaffMember: boolean;
   members: FirmMember[];
   clients: Client[];
   tasks: Task[];
@@ -34,12 +42,18 @@ export interface WorkspaceDataState {
   invoices: Invoice[];
   aiLogs: AiAuditLog[];
   automationRules: AutomationRule[];
+  invites: FirmInvite[];
   allFirms: Firm[];
   demoLeads: DemoLead[];
   loading: boolean;
 }
 
-export function useFirmWorkspace(firmId: string | null, isSuperAdmin: boolean): WorkspaceDataState {
+export function useFirmWorkspace(
+  currentUid: string | null,
+  userProfile: UserProfile | null,
+  firmId: string | null,
+  isSuperAdmin: boolean
+): WorkspaceDataState {
   const [firm, setFirm] = useState<Firm | null>(null);
   const [members, setMembers] = useState<FirmMember[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -54,12 +68,21 @@ export function useFirmWorkspace(firmId: string | null, isSuperAdmin: boolean): 
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [aiLogs, setAiLogs] = useState<AiAuditLog[]>([]);
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>([]);
+  const [invites, setInvites] = useState<FirmInvite[]>([]);
   const [allFirms, setAllFirms] = useState<Firm[]>([]);
   const [demoLeads, setDemoLeads] = useState<DemoLead[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const userRole: UserRole = isSuperAdmin
+    ? 'super_admin'
+    : userProfile?.role || 'partner';
+  const isFirmOwner = Boolean(currentUid && firm?.ownerId === currentUid);
+  const isClientUser = !isSuperAdmin && !isFirmOwner && userRole === 'client';
+  const isStaffMember = !isSuperAdmin && !isFirmOwner && !isClientUser;
+
   useEffect(() => {
-    if (!firmId) {
+    if (!firmId || !currentUid) {
+      setFirm(null);
       setLoading(false);
       return;
     }
@@ -79,18 +102,22 @@ export function useFirmWorkspace(firmId: string | null, isSuperAdmin: boolean): 
     );
 
     return () => unsubFirm();
-  }, [firmId]);
+  }, [firmId, currentUid]);
 
   useEffect(() => {
-    if (!firmId || !firm?.ownerId) return;
+    if (!firmId || !firm?.ownerId || !currentUid) {
+      return;
+    }
 
     const ownerId = firm.ownerId;
-    const subCol = <T,>(
+    const subColByField = <T,>(
       name: string,
+      field: string,
+      value: string,
       setter: React.Dispatch<React.SetStateAction<T[]>>
     ) => {
       const path = `firms/${firmId}/${name}`;
-      const q = query(collection(db, 'firms', firmId, name), where('firmOwnerId', '==', ownerId));
+      const q = query(collection(db, 'firms', firmId, name), where(field, '==', value));
       return onSnapshot(
         q,
         (snap) => {
@@ -100,26 +127,75 @@ export function useFirmWorkspace(firmId: string | null, isSuperAdmin: boolean): 
       );
     };
 
-    const unsubs = [
-      subCol<FirmMember>('members', setMembers),
-      subCol<Client>('clients', setClients),
-      subCol<Task>('tasks', setTasks),
-      subCol<GstRecord>('gstRecords', setGstRecords),
-      subCol<TaxReturn>('taxReturns', setTaxReturns),
-      subCol<AuditEngagement>('audits', setAudits),
-      subCol<McaFiling>('mcaFilings', setMcaFilings),
-      subCol<LedgerVoucher>('vouchers', setVouchers),
-      subCol<PayrollRun>('payroll', setPayroll),
-      subCol<DocumentRecord>('documents', setDocuments),
-      subCol<Invoice>('invoices', setInvoices),
-      subCol<AiAuditLog>('aiLogs', setAiLogs),
-      subCol<AutomationRule>('automationRules', setAutomationRules),
-    ];
+    const unsubs: Array<() => void> = [];
+
+    if (isFirmOwner || isSuperAdmin) {
+      unsubs.push(
+        subColByField<FirmMember>('members', 'firmOwnerId', ownerId, setMembers),
+        subColByField<Client>('clients', 'firmOwnerId', ownerId, setClients),
+        subColByField<Task>('tasks', 'firmOwnerId', ownerId, setTasks),
+        subColByField<GstRecord>('gstRecords', 'firmOwnerId', ownerId, setGstRecords),
+        subColByField<TaxReturn>('taxReturns', 'firmOwnerId', ownerId, setTaxReturns),
+        subColByField<AuditEngagement>('audits', 'firmOwnerId', ownerId, setAudits),
+        subColByField<McaFiling>('mcaFilings', 'firmOwnerId', ownerId, setMcaFilings),
+        subColByField<LedgerVoucher>('vouchers', 'firmOwnerId', ownerId, setVouchers),
+        subColByField<PayrollRun>('payroll', 'firmOwnerId', ownerId, setPayroll),
+        subColByField<DocumentRecord>('documents', 'firmOwnerId', ownerId, setDocuments),
+        subColByField<Invoice>('invoices', 'firmOwnerId', ownerId, setInvoices),
+        subColByField<AiAuditLog>('aiLogs', 'firmOwnerId', ownerId, setAiLogs),
+        subColByField<AutomationRule>('automationRules', 'firmOwnerId', ownerId, setAutomationRules)
+      );
+
+      const qInvites = query(collection(db, 'invites'), where('firmOwnerId', '==', ownerId));
+      unsubs.push(
+        onSnapshot(
+          qInvites,
+          (snap) => setInvites(snap.docs.map((d) => d.data() as FirmInvite)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'invites')
+        )
+      );
+    } else if (isClientUser) {
+      // Strictly client-scoped listeners obeying Firestore Pillar 8
+      setMembers([]);
+      setGstRecords([]);
+      setTaxReturns([]);
+      setAudits([]);
+      setMcaFilings([]);
+      setVouchers([]);
+      setPayroll([]);
+      setAiLogs([]);
+      setAutomationRules([]);
+      setInvites([]);
+      unsubs.push(
+        subColByField<Client>('clients', 'clientUid', currentUid, setClients),
+        subColByField<Task>('tasks', 'clientUid', currentUid, setTasks),
+        subColByField<DocumentRecord>('documents', 'clientUid', currentUid, setDocuments),
+        subColByField<Invoice>('invoices', 'clientUid', currentUid, setInvoices)
+      );
+    } else {
+      // Invited staff scoped listeners obeying Firestore Pillar 8
+      setGstRecords([]);
+      setTaxReturns([]);
+      setAudits([]);
+      setMcaFilings([]);
+      setVouchers([]);
+      setPayroll([]);
+      setInvoices([]);
+      setAutomationRules([]);
+      setInvites([]);
+      unsubs.push(
+        subColByField<FirmMember>('members', 'id', currentUid, setMembers),
+        subColByField<Client>('clients', 'assignedToUid', currentUid, setClients),
+        subColByField<Task>('tasks', 'assignedToUid', currentUid, setTasks),
+        subColByField<DocumentRecord>('documents', 'assignedToUid', currentUid, setDocuments),
+        subColByField<AiAuditLog>('aiLogs', 'executedByUid', currentUid, setAiLogs)
+      );
+    }
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [firmId, firm?.ownerId]);
+  }, [firmId, firm?.ownerId, currentUid, isFirmOwner, isSuperAdmin, isClientUser]);
 
   useEffect(() => {
     if (!isSuperAdmin) return;
@@ -141,6 +217,11 @@ export function useFirmWorkspace(firmId: string | null, isSuperAdmin: boolean): 
 
   return {
     firm,
+    userProfile,
+    userRole,
+    isFirmOwner,
+    isClientUser,
+    isStaffMember,
     members,
     clients,
     tasks,
@@ -154,6 +235,7 @@ export function useFirmWorkspace(firmId: string | null, isSuperAdmin: boolean): 
     invoices,
     aiLogs,
     automationRules,
+    invites,
     allFirms,
     demoLeads,
     loading,
