@@ -1,0 +1,6 @@
+{
+  "name": "CA360 AI",
+  "description": "The Intelligent Operating System for Chartered Accountant Firms in India — multi-tenant practice management, GST & Income Tax workflows, audit assurance, client portal, and 12 specialized Gemini AI agents.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

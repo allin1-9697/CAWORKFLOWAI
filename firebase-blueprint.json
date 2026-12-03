@@ -1,0 +1,424 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and tenant role mapping",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "firmId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["partner", "manager", "article", "staff", "client", "super_admin"] },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "branchName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Firm": {
+      "title": "Firm",
+      "description": "CA Firm tenant workspace root entity",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "icaiFrn": { "type": "string", "maxLength": 20 },
+        "pan": { "type": "string", "maxLength": 10 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "plan": { "type": "string", "enum": ["trial", "starter", "professional", "enterprise"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "subscriptionStatus": { "type": "string", "enum": ["active", "trialing", "past_due", "cancelled"] },
+        "branches": { "type": "array", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "plan", "subscriptionStatus", "createdAt", "updatedAt"]
+    },
+    "FirmMember": {
+      "title": "FirmMember",
+      "description": "Partner, manager, article assistant, or staff member in a CA firm",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "department": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["partner", "manager", "article", "staff"] },
+        "branch": { "type": "string", "maxLength": 80 },
+        "attendanceStatus": { "type": "string", "enum": ["present", "on_leave", "remote", "audit_site"] },
+        "activeTasksCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "name", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Individual or corporate client managed by the CA firm",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedToUid": { "type": "string", "maxLength": 128 },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "entityType": { "type": "string", "enum": ["Individual", "Proprietorship", "Partnership", "LLP", "Private Limited", "Public Limited", "Trust"] },
+        "pan": { "type": "string", "maxLength": 10 },
+        "tan": { "type": "string", "maxLength": 10 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "cin": { "type": "string", "maxLength": 21 },
+        "email": { "type": "string", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "groupName": { "type": "string", "maxLength": 100 },
+        "riskLevel": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "kycStatus": { "type": "string", "enum": ["Verified", "Pending", "Incomplete"] },
+        "status": { "type": "string", "enum": ["Active", "Inactive", "Onboarding"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "name", "entityType", "pan", "riskLevel", "kycStatus", "status", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Statutory compliance or practice workflow task",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedToUid": { "type": "string", "maxLength": 128 },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "module": { "type": "string", "enum": ["GST", "Income Tax", "Audit", "MCA", "Accounting", "Payroll", "General"] },
+        "dueDate": { "type": "string", "maxLength": 30 },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Under Review", "Completed", "Overdue"] },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "recurrence": { "type": "string", "enum": ["None", "Monthly", "Quarterly", "Annually"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "title", "module", "dueDate", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "GstRecord": {
+      "title": "GstRecord",
+      "description": "Client GST return tracking, ITC reconciliation, and notice workflow",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "returnType": { "type": "string", "enum": ["GSTR-1", "GSTR-3B", "GSTR-9", "GSTR-9C", "ITC-Recon", "Notice"] },
+        "period": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["Data Pending", "Reconciled", "Prepared", "Approved", "Filed"] },
+        "outputTax": { "type": "number" },
+        "itcClaimed": { "type": "number" },
+        "itcMismatch": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "clientName", "gstin", "returnType", "period", "status", "createdAt", "updatedAt"]
+    },
+    "TaxReturn": {
+      "title": "TaxReturn",
+      "description": "Income Tax Return, Tax Audit 3CD, TDS, and Regime comparison record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "pan": { "type": "string", "maxLength": 10 },
+        "assessmentYear": { "type": "string", "maxLength": 15 },
+        "itrForm": { "type": "string", "enum": ["ITR-1", "ITR-2", "ITR-3", "ITR-4", "ITR-5", "ITR-6", "ITR-7", "Form 3CD", "TDS 26Q"] },
+        "regime": { "type": "string", "enum": ["New Regime (115BAC)", "Old Regime", "Corporate"] },
+        "grossIncome": { "type": "number" },
+        "deductions": { "type": "number" },
+        "taxPayable": { "type": "number" },
+        "tdsCredit": { "type": "number" },
+        "status": { "type": "string", "enum": ["AIS Pending", "Computation Draft", "Partner Review", "Approved", "Filed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "clientName", "pan", "assessmentYear", "itrForm", "regime", "status", "createdAt", "updatedAt"]
+    },
+    "AuditEngagement": {
+      "title": "AuditEngagement",
+      "description": "Statutory, Internal, Tax, Concurrent, or Bank audit engagement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "auditType": { "type": "string", "enum": ["Statutory Audit", "Internal Audit", "Tax Audit", "Concurrent Audit", "Bank Audit", "Inventory Audit"] },
+        "financialYear": { "type": "string", "maxLength": 15 },
+        "leadPartner": { "type": "string", "maxLength": 120 },
+        "riskRating": { "type": "string", "enum": ["Low", "Moderate", "Elevated", "High"] },
+        "checklistTotal": { "type": "number" },
+        "checklistDone": { "type": "number" },
+        "observationsCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Planning", "Fieldwork", "Evidence Review", "Draft Report", "Signed"] },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "clientName", "auditType", "financialYear", "status", "createdAt", "updatedAt"]
+    },
+    "McaFiling": {
+      "title": "McaFiling",
+      "description": "MCA / ROC corporate compliance, DIN/DSC tracking, and board resolutions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "cinOrLlpin": { "type": "string", "maxLength": 21 },
+        "formCode": { "type": "string", "maxLength": 30 },
+        "directorName": { "type": "string", "maxLength": 120 },
+        "din": { "type": "string", "maxLength": 12 },
+        "dscExpiry": { "type": "string", "maxLength": 30 },
+        "dueDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["Pending", "Board Approved", "Prepared", "Filed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "companyName", "cinOrLlpin", "formCode", "status", "createdAt", "updatedAt"]
+    },
+    "LedgerVoucher": {
+      "title": "LedgerVoucher",
+      "description": "Double-entry accounting voucher for ledger, P&L, and balance sheet",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "voucherType": { "type": "string", "enum": ["Sales", "Purchase", "Journal", "Payment", "Receipt", "Contra"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "debitLedger": { "type": "string", "maxLength": 120 },
+        "creditLedger": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "narration": { "type": "string", "maxLength": 500 },
+        "reconciled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "clientName", "voucherType", "date", "debitLedger", "creditLedger", "amount", "createdAt", "updatedAt"]
+    },
+    "PayrollRun": {
+      "title": "PayrollRun",
+      "description": "Payroll, PF, ESI, PT, and TDS 24Q salary record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "employeeName": { "type": "string", "maxLength": 120 },
+        "month": { "type": "string", "maxLength": 30 },
+        "grossSalary": { "type": "number" },
+        "pfContribution": { "type": "number" },
+        "esiContribution": { "type": "number" },
+        "tdsDeducted": { "type": "number" },
+        "netPay": { "type": "number" },
+        "status": { "type": "string", "enum": ["Draft", "Processed", "Paid", "Form 16 Issued"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "employeeName", "month", "grossSalary", "netPay", "status", "createdAt", "updatedAt"]
+    },
+    "DocumentRecord": {
+      "title": "DocumentRecord",
+      "description": "Intelligent document vault record with OCR extraction & human verification status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "fileName": { "type": "string", "maxLength": 240 },
+        "fileType": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["GST Invoice", "Bank Statement", "Form 26AS / AIS", "PAN / KYC", "Balance Sheet", "MCA / Secretarial", "Salary / TDS", "Other"] },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "partyName": { "type": "string", "maxLength": 160 },
+        "pan": { "type": "string", "maxLength": 10 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "documentNumber": { "type": "string", "maxLength": 60 },
+        "documentDate": { "type": "string", "maxLength": 30 },
+        "taxableAmountInr": { "type": "number" },
+        "taxAmountInr": { "type": "number" },
+        "totalAmountInr": { "type": "number" },
+        "confidenceScore": { "type": "number" },
+        "flagReasons": { "type": "array", "maxLength": 10 },
+        "extractedSummary": { "type": "string", "maxLength": 4000 },
+        "verificationStatus": { "type": "string", "enum": ["Pending Review", "Verified", "Flagged"] },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "clientName", "fileName", "category", "financialYear", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "CA firm client billing & fee invoice",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "service": { "type": "string", "maxLength": 160 },
+        "baseAmount": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Paid", "Overdue", "Credit Note"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "invoiceNumber", "clientName", "service", "totalAmount", "status", "createdAt", "updatedAt"]
+    },
+    "AiAuditLog": {
+      "title": "AiAuditLog",
+      "description": "AI agent execution log and human-in-the-loop approval record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "maxLength": 60 },
+        "agentName": { "type": "string", "maxLength": 100 },
+        "prompt": { "type": "string", "maxLength": 2000 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "requiresApproval": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["Not Required", "Pending Approval", "Approved", "Rejected"] },
+        "executedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "agentId", "agentName", "approvalStatus", "executedByUid", "createdAt", "updatedAt"]
+    },
+    "AutomationRule": {
+      "title": "AutomationRule",
+      "description": "Firm-configurable compliance reminder and escalation rule",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firmOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "trigger": { "type": "string", "maxLength": 120 },
+        "channel": { "type": "string", "enum": ["In-App", "Email (Authorized)", "WhatsApp (Provider)"] },
+        "cadence": { "type": "string", "enum": ["Daily", "Weekly", "Monthly", "On Deadline"] },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firmId", "firmOwnerId", "name", "trigger", "channel", "enabled", "createdAt", "updatedAt"]
+    },
+    "DemoLead": {
+      "title": "DemoLead",
+      "description": "Public website demo booking and contact inquiry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "firmName": { "type": "string", "maxLength": 160 },
+        "firmSize": { "type": "string", "maxLength": 60 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "firmName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and firm assignment (PII strictly owner/admin restricted)"
+    },
+    "/firms/{firmId}": {
+      "schema": { "$ref": "#/entities/Firm" },
+      "description": "CA Firm tenant root document"
+    },
+    "/firms/{firmId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/FirmMember" },
+      "description": "CA Firm partners, employees, and article assistants"
+    },
+    "/firms/{firmId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "CA Firm client CRM master records"
+    },
+    "/firms/{firmId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Compliance and practice workflow tasks"
+    },
+    "/firms/{firmId}/gstRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/GstRecord" },
+      "description": "GST return workflows, ITC reconciliation, and notices"
+    },
+    "/firms/{firmId}/taxReturns/{returnId}": {
+      "schema": { "$ref": "#/entities/TaxReturn" },
+      "description": "Income tax returns, TDS, and tax audit records"
+    },
+    "/firms/{firmId}/audits/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditEngagement" },
+      "description": "Audit and assurance engagements"
+    },
+    "/firms/{firmId}/mcaFilings/{filingId}": {
+      "schema": { "$ref": "#/entities/McaFiling" },
+      "description": "MCA & ROC corporate compliance records"
+    },
+    "/firms/{firmId}/vouchers/{voucherId}": {
+      "schema": { "$ref": "#/entities/LedgerVoucher" },
+      "description": "Double-entry accounting vouchers"
+    },
+    "/firms/{firmId}/payroll/{payrollId}": {
+      "schema": { "$ref": "#/entities/PayrollRun" },
+      "description": "Payroll, PF, ESI, and TDS salary runs"
+    },
+    "/firms/{firmId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentRecord" },
+      "description": "Intelligent document management vault records"
+    },
+    "/firms/{firmId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Client fee invoices and billing records"
+    },
+    "/firms/{firmId}/aiLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AiAuditLog" },
+      "description": "AI agent execution and human approval logs"
+    },
+    "/firms/{firmId}/automationRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutomationRule" },
+      "description": "Firm automation and reminder schedules"
+    },
+    "/demoLeads/{leadId}": {
+      "schema": { "$ref": "#/entities/DemoLead" },
+      "description": "Public demo booking and contact submissions"
+    }
+  }
+}
